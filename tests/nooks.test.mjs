@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { mergeFunnel, shownSdrs, sumFunnel } from '../lib/metrics/funnel.js';
+import { mergeFunnel, segmentGroups, shownSdrs, sumFunnel } from '../lib/metrics/funnel.js';
 import { clusterMeetings, creditMeetings } from '../lib/outreach/meeting-credit.js';
 import { CALL_COLUMNS, callRow } from '../lib/outreach/nooks.js';
 import { bookedPositives } from '../lib/outreach/positive-sheet.js';
-import { OUTREACH_ROLES, ROLES, isOutreachRole } from '../lib/outreach/roles.js';
+import { OUTREACH_ROLES, ROLES, SEGMENTS, isOutreachRole } from '../lib/outreach/roles.js';
 import { formOwner } from '../lib/outreach/sdr-form.js';
 import { DEFAULT_SEQUENCE, JOBS } from '../lib/sync/jobs.js';
 
@@ -83,27 +83,44 @@ test('calls add up by day and caller, with the rates worked out from the sums', 
   assert.equal(sumFunnel([]).callTalkRate, null, 'no calls is no talk rate either');
 });
 
-test('Calls list the SDRs and the callers; picking someone shows exactly them', () => {
+// Ayush, 2026-11-27: "now everyone is calling and sending emails and linkeidns so we need to capture all for everyone".
+test('every channel lists the same SDRs; picking someone shows exactly them', () => {
   const team = [
     { name: 'Akhil', role: 'sdr' }, { name: 'Rama', role: 'sdr' }, { name: 'Sanika', role: 'sdr_extra' },
-    { name: 'Pranesh', role: 'caller' }, { name: 'Yashika', role: 'caller' }, { name: 'Muskan', role: 'other' },
+    { name: 'Pranesh', role: 'sdr' }, { name: 'Muskan', role: 'other' },
   ];
-  const names = (picked, options) => shownSdrs(team, picked, options).map(t => t.name);
-  assert.deepEqual(names(null), ['Akhil', 'Rama'], 'Email and LinkedIn still list the SDRs');
-  assert.deepEqual(names(null, { channel: 'call' }), ['Akhil', 'Rama', 'Pranesh', 'Yashika'],
-    'Ayush, 2026-11-17: "in calls lets put the sdrs not just pranesh and yashika"; an extra still waits to be picked');
-  assert.deepEqual(names(['Akhil'], { channel: 'call' }), ['Akhil']);
+  assert.deepEqual(shownSdrs(team, null).map(t => t.name), ['Akhil', 'Rama', 'Pranesh'], 'an extra still waits to be picked');
+  assert.deepEqual(shownSdrs(team, ['Akhil', 'Sanika']).map(t => t.name), ['Akhil', 'Sanika']);
+  assert.equal(shownSdrs.length, 2, 'who is listed no longer depends on the channel');
 });
 
-test('callers are outreach: in the SDR filter, the meeting credit and Meeting checks, defined once', () => {
-  assert.deepEqual(OUTREACH_ROLES, ['sdr', 'sdr_extra', 'caller']);
-  assert.ok(ROLES.includes('other') && !isOutreachRole('other'));
+test('SMB & E&C: E&C first, then SMB, then anyone picked who is on neither; an empty team is left out', () => {
+  assert.deepEqual(SEGMENTS.map(s => s.label), ['E&C', 'SMB']);
+  const team = [
+    { name: 'Ahmed', segment: 'enc' }, { name: 'Dheeraj', segment: 'smb' }, { name: 'Muni', segment: 'enc' }, { name: 'Sanika', segment: null },
+  ];
+  assert.deepEqual(segmentGroups(team).map(g => [g.label, g.names]), [
+    ['E&C', ['Ahmed', 'Muni']], ['SMB', ['Dheeraj']], ['Not in SMB or E&C', ['Sanika']],
+  ]);
+  assert.deepEqual(segmentGroups(team.slice(1, 2)).map(g => g.label), ['SMB']);
+});
+
+test('037 puts the nine on SMB and E&C as SDRs, and nobody is a caller any more', () => {
+  const sql = read('db/migrations/037_dash_team_segments.sql');
+  assert.match(sql, /segment = 'enc'[\s\S]*'Muni', 'Ahmed', 'Akhil', 'Yashika'/);
+  assert.match(sql, /segment = 'smb'[\s\S]*'Garima', 'Dheeraj', 'Harshini', 'Pranesh', 'Rama'/);
+  assert.match(sql, /SET role = 'sdr'[\s\S]*'Muni', 'Pranesh', 'Yashika'/);
+  assert.match(sql, /'Garima', 'sdr', 'garima@reo\.dev'/);
+  assert.deepEqual(OUTREACH_ROLES, ['sdr', 'sdr_extra']);
+  assert.ok(ROLES.includes('other') && !isOutreachRole('other') && !ROLES.includes('caller'));
   for (const file of ['lib/sync/meeting-credit.js', 'components/views/ChecksView.js']) assert.match(read(file), /isOutreachRole\(t\.role\)/, file);
   assert.match(read('lib/metrics/meta.js'), /OUTREACH_ROLES\.flatMap/);
-  assert.match(read('db/migrations/034_dash_calls.sql'), /\('Pranesh', 'caller', 'pranesh@reo\.dev'/);
+  for (const file of ['lib/metrics/funnel.js', 'lib/metrics/snapshot.js', 'lib/sync/meeting-credit.js', 'lib/outreach/meeting-credit.js']) {
+    assert.doesNotMatch(read(file), /'caller'|callers/, file);
+  }
 });
 
-test('the form names a caller on the team, and the meeting is a call', () => {
+test('the form names someone on the team, and a cold-calling form makes the meeting a call', () => {
   const team = [{ name: 'Pranesh', aliases: [] }, { name: 'Suman', aliases: [] }];
   assert.deepEqual(formOwner('Pranesh - Cold calling', team), { sdr: 'Pranesh', notSdr: false });
   assert.deepEqual(formOwner('Pranesh - Cold calling', []), { sdr: null, notSdr: true }, 'off the team, cold calling is not an SDR meeting');
@@ -119,7 +136,6 @@ test('the form names a caller on the team, and the meeting is a call', () => {
     leadsByName: new Map(),
     campaigns: new Map(),
     roster: new Set(['Akhil', 'Pranesh']),
-    callers: new Set(['Pranesh']),
     ours: [],
     senders: [],
     peopleAt: () => [],
@@ -132,8 +148,8 @@ test('the form names a caller on the team, and the meeting is a call', () => {
   assert.match(credit.reason, /^Pranesh on the HubSpot form; a call: the HubSpot form says cold calling\.$/);
 
   const [sheetOnly] = creditMeetings({ ...input, forms: [] });
-  assert.deepEqual([sheetOnly.channel, sheetOnly.where.rung], ['call', 'caller'], 'a caller runs no campaigns: their booking is a call');
-  const [offRoster] = creditMeetings({ ...input, roster: new Set(['Akhil']), callers: new Set() });
+  assert.notEqual(sheetOnly.channel, 'call', 'who booked it says nothing about the channel: everyone calls, emails and messages (037)');
+  const [offRoster] = creditMeetings({ ...input, roster: new Set(['Akhil']) });
   assert.equal(offRoster.bookingBy, 'other', 'before 034, as it was: not an SDR meeting');
   assert.equal(clusterMeetings(rows).length, 1);
 });

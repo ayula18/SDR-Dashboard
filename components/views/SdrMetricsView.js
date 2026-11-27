@@ -14,8 +14,8 @@ import { DEFS } from './definitions';
 import { fmtRate, metricLabel, rateFormulas } from './funnel';
 import { useOutcomes } from './outcomes';
 import {
-  PEOPLE, PageControls, andList, channelMetrics, columnKinds, columnName, columnsPhrase, funnelQuery, heading, shadeScale,
-  usePageSettings, useScrollToLatest,
+  PEOPLE, PageControls, andList, channelMetrics, columnKinds, columnName, columnsPhrase, funnelQuery, heading, periodRows, rowLabel,
+  rowLine, rowWho, shadeScale, teamsPhrase, usePageSettings, useScrollToLatest,
 } from './periods';
 
 // Every meeting the people booked, whatever the channel: `meetings` on a funnel row (withRates).
@@ -33,24 +33,25 @@ const SECTIONS = [
   { channel: 'call', title: 'Call', metrics: channelMetrics('call') },
 ];
 
-// A number's block starts with its Total row; a line above it keeps the blocks apart.
-const BLOCK = 'inset 0 2px 0 var(--border)';
 const RUNNING_EDGE = 'inset 1px 0 0 var(--border)';
 
 /**
  * One section: for each number a Total row (the people added together, rates from the
  * sums) and a row per person under it, a column per day, week or month, as in the
- * sheet. Every row is shaded on its own scale, whole periods only, weekend days left out.
+ * sheet; with SMB & E&C, a row per team between them. Every row is shaded on its own
+ * scale, whole periods only, weekend days left out.
  */
 function MetricsSection({ section, settings, openOutcomes }) {
   const { channel, title, metrics } = section;
+  const { byTeam } = settings;
   const query = useMemo(() => funnelQuery(settings, channel), [settings, channel]);
   const { data, error, loading, refreshing, reload } = useApi('/api/metrics/funnel', query);
   // Labels follow the numbers on screen: the last answer stays, dimmed, until the next one arrives.
   const grain = data?.grain || settings.grain;
   const people = data?.sdrs || [];
   const names = people.map(p => p.name);
-  const who = settings.sdr ? andList(names) : `The ${fmtInt(names.length)} ${PEOPLE[channel].many}`;
+  const who = settings.sdr ? andList(names) : `The ${fmtInt(names.length)} ${PEOPLE.many}`;
+  const teams = teamsPhrase(data, byTeam);
   const scroller = useScrollToLatest(data);
   const columns = data?.columns || [];
   const { running } = columnKinds(columns);
@@ -58,12 +59,9 @@ function MetricsSection({ section, settings, openOutcomes }) {
   const rows = useMemo(() => {
     if (!data) return [];
     const full = columnKinds(data.columns).whole;
-    const list = metrics.flatMap(m => [
-      { id: m.key, metric: m, person: null, numbers: data.team },
-      ...data.sdrs.map(p => ({ id: `${m.key}|${p.name}`, metric: m, person: p, numbers: p.rows })),
-    ]);
+    const list = metrics.flatMap(m => periodRows(data, m, { byTeam, people: true }));
     return list.map(r => ({ ...r, shade: shadeScale(full.map(i => r.numbers[i][r.metric.key])) }));
-  }, [data, metrics]);
+  }, [data, metrics, byTeam]);
 
   const cell = (r, i) => {
     const m = r.metric;
@@ -72,8 +70,7 @@ function MetricsSection({ section, settings, openOutcomes }) {
     if (m.rate) shown = fmtRate(m, numbers);
     else if (!m.outcome) shown = fmtInt(numbers[m.key]);
     else {
-      const whose = r.person ? r.person.name : who;
-      const titleText = `${m.label}: ${whose}, ${title}, ${columnName(grain, columns[i])}`;
+      const titleText = `${m.label}: ${rowWho(r, who)}, ${title}, ${columnName(grain, columns[i])}`;
       shown = (
         <CountButton
           value={numbers[m.key]}
@@ -81,7 +78,7 @@ function MetricsSection({ section, settings, openOutcomes }) {
           onClick={() => openOutcomes({
             kind: m.outcome,
             channel: channel === 'all' ? null : channel,
-            sdr: r.person ? r.person.name : names.join(','),
+            sdr: r.names.join(','),
             from: columns[i].from,
             to: columns[i].to,
             title: titleText,
@@ -89,10 +86,10 @@ function MetricsSection({ section, settings, openOutcomes }) {
         />
       );
     }
-    return r.person ? shown : <strong>{shown}</strong>;
+    return r.kind === 'person' ? shown : <strong>{shown}</strong>;
   };
   const style = (r, extra) => {
-    const shadows = [r.person ? null : BLOCK, extra].filter(Boolean);
+    const shadows = [rowLine(r), extra].filter(Boolean);
     return shadows.length ? { boxShadow: shadows.join(', ') } : undefined;
   };
 
@@ -101,10 +98,8 @@ function MetricsSection({ section, settings, openOutcomes }) {
       key: 'label',
       label: 'Number',
       sortable: false,
-      csv: r => `${metricLabel(r.metric)}: ${r.person ? r.person.name : 'Total'}`,
-      render: r => (r.person
-        ? <span style={{ paddingLeft: 16 }}>{r.person.name}</span>
-        : <span className="dt-hint" title={r.metric.hint}><strong>{metricLabel(r.metric)}</strong> <span className="muted">· Total</span></span>),
+      csv: r => `${metricLabel(r.metric)}: ${r.kind === 'team' ? `${r.label} team` : r.label}`,
+      render: r => rowLabel(r),
       cellStyle: r => style(r),
     },
     ...columns.map((c, i) => {
@@ -129,7 +124,7 @@ function MetricsSection({ section, settings, openOutcomes }) {
     <Card
       className={`flush${refreshing ? ' is-refreshing' : ''}`}
       title={title}
-      subtitle={data ? `${who} and their total, ${columnsPhrase({ grain, columns, picked: settings.picked, readAt: data.readAt })}` : null}
+      subtitle={data ? `${who} and their total${teams}, ${columnsPhrase({ grain, columns, picked: settings.picked, readAt: data.readAt })}` : null}
       footnote={data && (
         <>
           <span className="heat-key">Lowest <span className="heat-key-bar" aria-hidden="true" /> highest, each row on its own scale, whole periods only.</span>
@@ -143,12 +138,12 @@ function MetricsSection({ section, settings, openOutcomes }) {
       {data && (
         <div className="period-table" ref={scroller}>
           <DataTable
-            key={`${channel}-${grain}`}
+            key={`${channel}-${grain}-${byTeam ? 'teams' : 'people'}`}
             columns={tableColumns}
             rows={rows}
             rowKey={r => r.id}
             pageSize={1000}
-            exportName={`sdr-metrics-${channel}-${grain}`}
+            exportName={`sdr-metrics-${channel}-${grain}${byTeam ? '-smb-enc' : ''}`}
           />
         </div>
       )}
@@ -160,7 +155,7 @@ function MetricsSection({ section, settings, openOutcomes }) {
  * SDR Detailed - Metrics (Ayush, 2026-11-17; it replaced the old Overview's tiles and cards
  * and was named "SDRs - Metrics", then "Overview", then this): every number per SDR with
  * the team total above, section by section, WoW by default, under the same controls as the
- * Overview.
+ * Overview, plus SMB & E&C, which adds each team's total above its people.
  */
 export default function SdrMetricsView() {
   const settings = usePageSettings('week');
@@ -169,7 +164,7 @@ export default function SdrMetricsView() {
     <div className="page">
       <PageHeader
         title="SDR Detailed - Metrics"
-        description="Every number for each SDR and caller, with their total above, channel by channel: a column per week, day or month, as in the SDR output sheet."
+        description="Every number for each SDR, with their total above, channel by channel: a column per week, day or month, as in the SDR output sheet. SMB & E&C adds each team's total above its SDRs."
         meta={<SyncStatus />}
       />
       <PageControls settings={settings} />

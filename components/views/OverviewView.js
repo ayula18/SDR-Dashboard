@@ -15,7 +15,8 @@ import { SyncStatus } from './common';
 import { CHANNEL_NAMES, fmtRate, metricLabel, rateFormulas } from './funnel';
 import { useOutcomes } from './outcomes';
 import {
-  PEOPLE, PageControls, andList, channelMetrics, columnKinds, columnName, columnsPhrase, funnelQuery, heading, shadeScale,
+  PEOPLE, PageControls, andList, channelMetrics, columnKinds, columnName, columnsPhrase, funnelQuery, heading, periodRows, rowLabel,
+  rowLine, rowWho, shadeScale, teamsPhrase,
   usePageSettings, useScrollToLatest,
 } from './periods';
 
@@ -75,7 +76,7 @@ function boardFootnote(view, channel, openOutcomes, canFix) {
  * columns represent DOD or WOW and all the numbers... keep sdr as a variable so i can
  * select the sdr mix by myself"): a row per number, counts then rates, and a column per
  * day, week or month, oldest on the left, each the sum of the people picked (the
- * SDRs, or on Call the callers, until someone is picked: then the same people in every box).
+ * SDRs until someone is picked: the same people in every box).
  * With no dates picked, the last full periods; with dates, the periods inside them (Ayush,
  * 2026-11-17: "if i choose a custom range for july it should show me july's DOD or WOW").
  * The running day, week or month so far closes it: Today, WTD or MTD, the view's own only.
@@ -89,27 +90,50 @@ function ChannelBox({ channel, settings, openOutcomes }) {
   const channelName = CHANNEL_NAMES[channel];
   const metrics = channelMetrics(channel);
   const names = data ? data.sdrs.map(s => s.name) : [];
-  const who = settings.sdr ? andList(names) : `All ${names.length} ${PEOPLE[channel].many}`;
+  const who = settings.sdr ? andList(names) : `All ${names.length} ${PEOPLE.many}`;
   const scroller = useScrollToLatest(data);
 
   const columns = data?.columns || [];
-  const { whole, periods, running } = columnKinds(columns);
+  const { periods, running } = columnKinds(columns);
 
-  const cell = (m, numbers, c) => {
+  // A row per number, the people added together; with SMB & E&C, E&C's and SMB's under it.
+  const { byTeam } = settings;
+  const rows = useMemo(() => {
+    if (!data) return [];
+    const full = columnKinds(data.columns).whole;
+    return metrics.flatMap(m => periodRows(data, m, { byTeam }))
+      .map(r => ({ ...r, shade: shadeScale(full.map(i => r.numbers[i][r.metric.key])) }));
+  }, [data, metrics, byTeam]);
+
+  const cell = (r, c, i) => {
+    const m = r.metric;
+    const numbers = r.numbers[i];
     if (m.rate) return fmtRate(m, numbers);
     if (!m.outcome) return fmtInt(numbers[m.key]);
-    const title = `${m.label}: ${who}, ${channelName}, ${columnName(grain, c)}`;
+    const title = `${m.label}: ${rowWho(r, who)}, ${channelName}, ${columnName(grain, c)}`;
     return (
       <CountButton
         value={numbers[m.key]}
         label={`See who: ${title}`}
-        onClick={() => openOutcomes({ kind: m.outcome, channel, sdr: names.join(','), from: c.from, to: c.to, title })}
+        onClick={() => openOutcomes({ kind: m.outcome, channel, sdr: r.names.join(','), from: c.from, to: c.to, title })}
       />
     );
   };
-  const shade = data ? Object.fromEntries(metrics.map(m => [m.key, shadeScale(whole.map(i => data.team[i][m.key]))])) : {};
+  // With teams on, a line above each number's Total and a thinner one above each team.
+  const line = r => (byTeam ? rowLine(r) : null);
+  const style = (r, extra) => {
+    const shadows = [line(r), extra].filter(Boolean);
+    return shadows.length ? { boxShadow: shadows.join(', ') } : undefined;
+  };
   const tableColumns = data ? [
-    { key: 'label', label: 'Number', sortable: false, csv: m => metricLabel(m), render: m => <span className="dt-hint" title={m.hint}>{metricLabel(m)}</span> },
+    {
+      key: 'label',
+      label: 'Number',
+      sortable: false,
+      csv: r => (r.kind === 'team' ? `${metricLabel(r.metric)}: ${r.label} team` : metricLabel(r.metric)),
+      render: r => rowLabel(r, { bare: !byTeam }),
+      cellStyle: r => style(r),
+    },
     ...columns.map((c, i) => {
       const { label, hint } = heading(grain, c, data.readAt);
       return {
@@ -118,11 +142,12 @@ function ChannelBox({ channel, settings, openOutcomes }) {
         hint,
         align: 'right',
         sortable: false,
-        csv: m => data.team[i][m.key],
-        render: m => cell(m, data.team[i], c),
-        cellStyle: m => (c.kind === 'full'
-          ? shade[m.key](data.team[i][m.key])
-          : i === running ? { boxShadow: 'inset 1px 0 0 var(--border)' } : undefined),
+        csv: r => r.numbers[i][r.metric.key],
+        render: r => cell(r, c, i),
+        cellStyle: r => {
+          const shade = c.kind === 'full' ? r.shade(r.numbers[i][r.metric.key]) : undefined;
+          return { ...shade, ...style(r, i === running ? 'inset 1px 0 0 var(--border)' : null) };
+        },
       };
     }),
   ] : [];
@@ -140,7 +165,7 @@ function ChannelBox({ channel, settings, openOutcomes }) {
     <Card
       className={`flush${refreshing ? ' is-refreshing' : ''}`}
       title={channelName}
-      subtitle={data ? `${names.length === 1 ? who : `${who} added together`}, ${columnsPhrase({ grain, columns, picked: settings.picked, readAt: data.readAt })}` : null}
+      subtitle={data ? `${names.length === 1 ? who : `${who} added together`}${teamsPhrase(data, byTeam)}, ${columnsPhrase({ grain, columns, picked: settings.picked, readAt: data.readAt })}` : null}
       footnote={data && (
         <>
           <span className="heat-key">Lowest <span className="heat-key-bar" aria-hidden="true" /> highest, each row on its own scale, whole periods only.</span>
@@ -154,7 +179,14 @@ function ChannelBox({ channel, settings, openOutcomes }) {
       {loading && <LoadingBlock />}
       {data && (
         <div className="period-table" ref={scroller}>
-          <DataTable key={`${channel}-${grain}`} columns={tableColumns} rows={metrics} rowKey={m => m.key} exportName={`sdr-${channel}-${grain}`} />
+          <DataTable
+            key={`${channel}-${grain}-${byTeam ? 'teams' : 'people'}`}
+            columns={tableColumns}
+            rows={rows}
+            rowKey={r => r.id}
+            pageSize={1000}
+            exportName={`sdr-${channel}-${grain}${byTeam ? '-smb-enc' : ''}`}
+          />
         </div>
       )}
     </Card>
@@ -174,7 +206,7 @@ export default function OverviewView() {
     <div className="page">
       <PageHeader
         title="Overview"
-        description="Calls on Nooks, email and LinkedIn, a box each, for the same days and people: a column per day, week or month, then today, this week or this month so far."
+        description="Calls on Nooks, email and LinkedIn, a box each, for the same days and people: a column per day, week or month, then today, this week or this month so far. SMB & E&C adds each team's own row under every number."
         meta={<SyncStatus />}
       />
       <PageControls settings={settings} />

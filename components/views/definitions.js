@@ -49,7 +49,7 @@ export const DEFS = {
   callsConnected: 'Calls a person picked up: Nooks heard a person, or the caller marked the call connected. Not voicemail, a machine or a phone tree',
   conversations: 'Calls a person picked up that stayed on the line 60 seconds or more, by the call length Nooks records from the answer',
   positiveCall: 'Calls the caller marked Connected - Positive in Nooks, plus call meetings an SDR booked with nothing logged before them',
-  meetingsCall: 'Booked on a call, on the day it was booked: the HubSpot form says cold calling, the form has the Nooks call pasted, or a caller booked it',
+  meetingsCall: 'Booked on a call, on the day it was booked: the HubSpot form says cold calling, or the form has the Nooks call pasted',
   formulaConnect: 'Calls connected ÷ calls made × 100',
   formulaTalk: 'Conversations (60+ seconds) ÷ calls made × 100',
   formulaPositiveCall: 'Positive responses ÷ calls made × 100',

@@ -6,7 +6,7 @@ import { AlertTriangle, CheckCircle2, LoaderCircle, RefreshCw } from 'lucide-rea
 import { useDashboard } from '@/lib/client/dashboard-context';
 import { fmtDate, fmtDateRange, fmtInt, fmtPct, fmtRelative } from '@/lib/client/format';
 import { apiFetch, clearApiCache, useApi } from '@/lib/client/use-api';
-import { ROLES, ROLE_LABELS } from '@/lib/outreach/roles';
+import { ROLES, ROLE_LABELS, SEGMENTS } from '@/lib/outreach/roles';
 import Badge from '../ui/Badge';
 import Card from '../ui/Card';
 import DataTable from '../ui/DataTable';
@@ -88,6 +88,16 @@ function RosterControls({ member, onSaved }) {
         onChange={e => save({ role: e.target.value })}
       >
         {ROLES.map(role => <option key={role} value={role}>{ROLE_LABELS[role]}</option>)}
+      </select>
+      <select
+        aria-label={`Team for ${member.name}`}
+        className="select-trigger"
+        value={member.segment || ''}
+        disabled={state.busy}
+        onChange={e => save({ segment: e.target.value })}
+      >
+        <option value="">No team</option>
+        {SEGMENTS.map(s => <option key={s.key} value={s.key}>{s.label}</option>)}
       </select>
       <input
         aria-label={`Other spellings of ${member.name}`}
@@ -253,8 +263,9 @@ export default function HealthView() {
   const rosterColumns = [
     { key: 'name', label: 'Name', sort: r => r.name, csv: r => r.name },
     isAdmin
-      ? { key: 'role', label: 'Role and other spellings', sortable: false, csv: r => r.role, render: r => <RosterControls member={r} onSaved={refresh} /> }
+      ? { key: 'role', label: 'Role, team and other spellings', sortable: false, csv: r => r.role, render: r => <RosterControls member={r} onSaved={refresh} /> }
       : { key: 'role', label: 'Role', csv: r => r.role, render: r => ROLE_LABELS[r.role] || ROLE_LABELS.other },
+    !isAdmin && { key: 'segment', label: 'Team', csv: r => r.segment || '', render: r => SEGMENTS.find(x => x.key === r.segment)?.label || '–' },
     !isAdmin && { key: 'aliases', label: 'Other spellings', sortable: false, csv: r => (r.aliases || []).join('; '), render: r => (r.aliases || []).join(', ') || '–' },
     { key: 'campaignsLast90Days', label: 'Campaigns, last 90 days', align: 'right', csv: r => r.campaignsLast90Days, render: r => fmtInt(r.campaignsLast90Days) },
   ].filter(Boolean);

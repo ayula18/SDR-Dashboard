@@ -201,11 +201,11 @@ test('the SDR page and the Overview read one source, and the old Overview and le
   }
 });
 
-test('meetings on every channel are one sum, and All is the SDRs and the callers', () => {
+test('meetings on every channel are one sum, and All is the SDRs', () => {
   const row = { emailMeetings: 2, linkedinMeetings: 1, callMeetings: 1, unplacedMeetings: 0.5 };
   assert.equal(sumFunnel([row]).meetings, 4.5);
-  const team = [{ name: 'Akhil', role: 'sdr' }, { name: 'Pranesh', role: 'caller' }, { name: 'Sanika', role: 'sdr_extra' }, { name: 'Muskan', role: 'other' }];
-  assert.deepEqual(shownSdrs(team, null, { channel: 'all' }).map(t => t.name), ['Akhil', 'Pranesh']);
+  const team = [{ name: 'Akhil', role: 'sdr' }, { name: 'Pranesh', role: 'sdr' }, { name: 'Sanika', role: 'sdr_extra' }, { name: 'Muskan', role: 'other' }];
+  assert.deepEqual(shownSdrs(team, null).map(t => t.name), ['Akhil', 'Pranesh']);
 });
 
 test('every percentage on the rate cards prints its formula', () => {

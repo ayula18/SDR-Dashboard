@@ -35,10 +35,15 @@ function snapshotColumns(word) {
     align: 'right',
     sortable: false,
     csv: r => r[key],
-    render: r => (r.total ? <strong>{fmtInt(r[key])}</strong> : fmtInt(r[key])),
+    render: r => (r.total || r.team ? <strong>{fmtInt(r[key])}</strong> : fmtInt(r[key])),
   });
+  const name = r => {
+    if (r.total) return <strong>{r.person}</strong>;
+    if (r.team) return <><strong>{r.label}</strong> <span className="muted">· {fmtInt(r.names.length)} {r.names.length === 1 ? 'SDR' : 'SDRs'}</span></>;
+    return r.depth ? <span style={{ paddingLeft: 16 * r.depth }}>{r.person}</span> : r.person;
+  };
   return [
-    { key: 'person', label: 'SDR', sortable: false, csv: r => r.person, render: r => (r.total ? <strong>{r.person}</strong> : r.person) },
+    { key: 'person', label: 'SDR', sortable: false, csv: r => (r.team ? `${r.label} team` : r.person), render: name },
     n('emails', 'Emails sent', 'First emails (step 1 only), one per person, as Instantly counts new leads contacted'),
     n('invites', 'LinkedIn invites sent', "HeyReach's own count, as every page shows it"),
     n('callsMade', 'Calls made', 'Every call dialed on Nooks'),
@@ -50,10 +55,29 @@ function snapshotColumns(word) {
   ];
 }
 
-// A line above the total, as the sheet's gap.
+// A line above the total, as the sheet's gap, and a thinner one above each team.
 const TOTAL_EDGE = 'inset 0 2px 0 var(--border)';
+const TEAM_EDGE = 'inset 0 1px 0 var(--border)';
 
-/** Snapshot View: one table, a row per person and segment, for the dates picked (this week so far by default). */
+/**
+ * The table's rows: a row per person, then everyone together; with SMB & E&C on (Ayush,
+ * 2026-11-27: "give me this toggle at all the pages"), each team's total, E&C then SMB,
+ * with its people under it, then everyone together.
+ */
+function snapshotRows(data, byTeam) {
+  if (!data) return [];
+  if (!byTeam || !data.teams?.length) return data.rows;
+  const person = new Map(data.rows.filter(r => !r.total).map(r => [r.person, r]));
+  return [
+    ...data.teams.flatMap(t => [
+      { ...t, key: `team:${t.team}` },
+      ...t.names.map(n => ({ ...person.get(n), depth: 1 })),
+    ]),
+    ...data.rows.filter(r => r.total),
+  ];
+}
+
+/** Snapshot View: one table, a row per person (and per team with SMB & E&C), for the dates picked (this week so far by default). */
 export default function SnapshotView() {
   const settings = usePageSettings('week');
   const query = useMemo(() => ({
@@ -66,16 +90,16 @@ export default function SnapshotView() {
     const cols = snapshotColumns(outreachWord(data?.range));
     return cols.map(c => ({
       ...c,
-      cellStyle: r => (r.total ? { boxShadow: TOTAL_EDGE } : undefined),
+      cellStyle: r => (r.total ? { boxShadow: TOTAL_EDGE } : r.team ? { boxShadow: TEAM_EDGE } : undefined),
     }));
   }, [data?.range]);
-  const rows = data?.rows || [];
+  const rows = useMemo(() => snapshotRows(data, settings.byTeam), [data, settings.byTeam]);
 
   return (
     <div className="page">
       <PageHeader
         title="Snapshot View"
-        description="For each SDR and caller: what went out in the dates, and what came back, from that outreach or from older outreach."
+        description="For each SDR: what went out in the dates, and what came back, from that outreach or from older outreach."
         meta={<SyncStatus />}
       />
       <PageControls settings={settings} withGrain={false} emptyLabel="This week so far" />
@@ -83,14 +107,23 @@ export default function SnapshotView() {
       <Card
         className={`flush${refreshing ? ' is-refreshing' : ''}`}
         title={data ? fmtDateRange(data.range.from, data.range.to) + (data.range.inProgress ? ' so far' : '') : 'Snapshot'}
-        subtitle={data ? `${fmtInt(data.people.length)} people, then everyone together. Hover a heading for how it is counted.` : null}
+        subtitle={data
+          ? `${fmtInt(data.people.length)} people${settings.byTeam && data.teams?.length ? `, under their team (${data.teams.map(t => t.label).join(', then ')})` : ''}, then everyone together. Hover a heading for how it is counted.`
+          : null}
         footnote={data && 'New or old outreach goes by when the credited person first reached that company, by email or LinkedIn; a call result is new unless the company was emailed or invited before. Meetings count on the day they were booked.'}
       >
         {error && <ErrorState error={error} onRetry={reload} />}
         {loading && <LoadingBlock />}
         {data && (
           <div className="period-table">
-            <DataTable columns={columns} rows={rows} rowKey={r => r.person} pageSize={1000} exportName="snapshot" />
+            <DataTable
+              key={settings.byTeam ? 'teams' : 'people'}
+              columns={columns}
+              rows={rows}
+              rowKey={r => r.key || r.person}
+              pageSize={1000}
+              exportName={settings.byTeam ? 'snapshot-smb-enc' : 'snapshot'}
+            />
           </div>
         )}
       </Card>
