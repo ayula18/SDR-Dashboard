@@ -230,8 +230,13 @@ test('a meeting counts on the day it was booked, not the day it happens', () => 
 
 test('the booking day is defined once, in dash_v_meetings, and every count reads it', () => {
   const views = readFileSync(new URL('../db/migrations/900_dash_views.sql', import.meta.url), 'utf8');
-  assert.match(views, /LEAST\(COALESCE\(\(bk\.booked_at AT TIME ZONE 'UTC'\)::date, form\.booked_on, dm\.meeting_date\), dm\.meeting_date\) AS booked_on/,
-    'the recorded booking time, else the form\'s booking day, else the meeting day; never after the meeting');
+  // Ayush, 2026-11-30: "believe hubspot form and the meetings sheets".
+  assert.match(views, /WHEN sw\.week IS NOT NULL THEN COALESCE\(/, 'the audit sheet\'s week decides first');
+  assert.match(views, /r\.sheet_week >= DATE '2026-11-16' THEN r\.sheet_week - 7/, '"ws 23 nov means the previous dates to 23 so its 16-22 only"');
+  assert.match(views, /ELSE LEAST\(COALESCE\(form\.booked_on, \(bk\.booked_at AT TIME ZONE 'UTC'\)::date, dm\.meeting_date\), dm\.meeting_date\)/,
+    'no sheet row yet: the form\'s booking day, else the alert, else the meeting day; never after the meeting');
+  assert.match(views, /WHERE r\.booked_at IS NOT NULL AND r\.source = 'slack'/,
+    'a HubSpot meeting object\'s creation is never a booking time (Teleport\'s was months old)');
   const code = file => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
   assert.match(code('lib/metrics/core.js'), /m\.booked_on >= \$\{p\.add\(range\.from\)\}/, 'meetingTotals ranges on the booking day');
   assert.match(code('lib/metrics/meetings.js'), /m\.booked_on >= \$\{p\.add\(filters\.from\)\}/, 'listMeetings ranges on the booking day');

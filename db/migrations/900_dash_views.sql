@@ -369,16 +369,29 @@ WHERE NOT base.internal;
 -- lib/metrics/sql.js). A record that is a repeat of another (merged_into) is left out; a
 -- booking that moved keeps its row, rescheduled, with the credit of the meeting.
 CREATE VIEW dash_v_meetings AS
--- When each meeting was booked, from the records the meeting credit made one meeting
--- (merged_into): the earliest time a source recorded the booking (036: the Slack alert,
--- a HubSpot meeting's creation), and which source that was.
+-- When each meeting was booked (Ayush, 2026-11-30: "believe hubspot form and the meetings
+-- sheets"), from the records the meeting credit made one meeting (merged_into):
+--   sheet_wk  the audit sheet's "Week" (038). From the rows labelled ws 16 Nov 2026 on, a
+--             label is the Monday the meeting is reported, so it was booked in the 7 days
+--             before ("ws 23 nov means the previous dates to 23 so its 16-22 only"). Earlier
+--             labels were the booking week itself (70 of 80 match their booking alert; no
+--             row says ws 9 Nov, the week the labelling changed).
+--   booked    the booking alert's post time (036). A HubSpot meeting object's creation is
+--             never a booking: it can be months old (Teleport's) or written after the meeting.
 WITH booked AS (
   SELECT COALESCE(rc.merged_into, r.id) AS kept,
-         min(r.booked_at) AS booked_at,
-         (array_agg(r.source ORDER BY r.booked_at))[1] AS booked_from
+         min(r.booked_at) AS booked_at
     FROM dash_meetings r
     LEFT JOIN dash_meeting_credit rc ON rc.meeting_id = r.id
-   WHERE r.booked_at IS NOT NULL
+   WHERE r.booked_at IS NOT NULL AND r.source = 'slack'
+   GROUP BY 1
+),
+sheet_wk AS (
+  SELECT COALESCE(rc.merged_into, r.id) AS kept,
+         min(CASE WHEN r.sheet_week >= DATE '2026-11-16' THEN r.sheet_week - 7 ELSE r.sheet_week END) AS week
+    FROM dash_meetings r
+    LEFT JOIN dash_meeting_credit rc ON rc.meeting_id = r.id
+   WHERE r.source = 'sheet' AND r.sheet_week IS NOT NULL
    GROUP BY 1
 ),
 m AS (
@@ -398,13 +411,22 @@ m AS (
     -- booked positive. Who booked is the credit's, not this.
     form.booked_on AS form_booked_on,
     -- The day the meeting was BOOKED, the day every "Meetings booked" number counts it on
-    -- (Ayush, 2026-11-17: a meeting dated by the day it happens put Ahmed's booking of 16 Nov
-    -- on 17 Nov): the booking time a source recorded (UTC day, as every day here), else the
-    -- form's booking day, else the meeting day; never after the meeting. booked_from says
-    -- which: slack | hubspot | form | meeting.
-    LEAST(COALESCE((bk.booked_at AT TIME ZONE 'UTC')::date, form.booked_on, dm.meeting_date), dm.meeting_date) AS booked_on,
-    CASE WHEN bk.booked_at IS NOT NULL THEN bk.booked_from
+    -- (Ayush, 2026-11-17: not the day it happens; 2026-11-30: the sheet and the form are the
+    -- truth). The audit sheet's week decides the week, and the day inside it is the form's
+    -- booking day or the alert's when that falls in the week, else the week's Monday. With no
+    -- sheet row yet: the form's booking day, else the alert's (UTC day), else the meeting day,
+    -- never after the meeting. booked_from says which: sheet | form | slack | meeting.
+    CASE
+      WHEN sw.week IS NOT NULL THEN COALESCE(
+        CASE WHEN form.booked_on BETWEEN sw.week AND sw.week + 6 THEN form.booked_on END,
+        CASE WHEN (bk.booked_at AT TIME ZONE 'UTC')::date BETWEEN sw.week AND sw.week + 6
+             THEN (bk.booked_at AT TIME ZONE 'UTC')::date END,
+        sw.week)
+      ELSE LEAST(COALESCE(form.booked_on, (bk.booked_at AT TIME ZONE 'UTC')::date, dm.meeting_date), dm.meeting_date)
+    END AS booked_on,
+    CASE WHEN sw.week IS NOT NULL THEN 'sheet'
          WHEN form.booked_on IS NOT NULL THEN 'form'
+         WHEN bk.booked_at IS NOT NULL THEN 'slack'
          ELSE 'meeting' END AS booked_from,
     cr.merged_into, cr.sdrs, cr.shares, cr.campaign_id AS credit_campaign_id,
     COALESCE(cr.booking_by, 'unknown') AS booking_by,
@@ -414,6 +436,7 @@ m AS (
   LEFT JOIN dash_company_domains cd ON cd.domain = dm.company_domain
   LEFT JOIN dash_meeting_credit cr ON cr.meeting_id = dm.id
   LEFT JOIN booked bk ON bk.kept = dm.id
+  LEFT JOIN sheet_wk sw ON sw.kept = dm.id
   LEFT JOIN dash_internal_domains idom ON idom.domain = COALESCE(cr.company_domain, cd.canonical_domain, dm.company_domain)
   LEFT JOIN LATERAL (
     SELECT f.booked_on

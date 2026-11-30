@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MEETINGS_SHEET, sheetMeetingRows, sheetRecords } from '../lib/sync/meetings.js';
+import { MEETINGS_SHEET, meetingDate, sheetMeetingRows, sheetRecords, sheetWeek, sheetWeeksById } from '../lib/sync/meetings.js';
 import { DEFAULT_SEQUENCE, JOBS } from '../lib/sync/jobs.js';
 
 const HEADER = ['Company', 'OSS, Non OSS', 'Employee Band', 'Segment', 'Segment Clean', 'Champion', 'Champion - Job Title', 'Senior Champion?',
@@ -51,4 +51,33 @@ test('the sheet is read before the jobs that stand aside for it', () => {
   for (const later of ['meetings-slack', 'meetings-sdr-form', 'meetings-hubspot', 'meetings-evidence', 'positive-sheet']) {
     assert.ok(at('meetings-sheet') < at(later), `meetings-sheet before ${later}`);
   }
+});
+
+test('the sheet\'s Week is read as the Monday it names, for the row the sync writes (038)', () => {
+  assert.equal(sheetWeek('ws 23 Nov 2026'), '2026-11-23');
+  assert.equal(sheetWeek('ws 5 Oct 2026'), '2026-10-05');
+  assert.equal(sheetWeek(' WS 02 Nov 2026 '), '2026-11-02');
+  assert.equal(sheetWeek('ws 7 Sept 2026'), '2026-09-07');
+  assert.equal(sheetWeek('ws 31 Nov 2026'), null, 'no such day');
+  assert.equal(sheetWeek('01/11/2026'), null, 'the Month column is not a week');
+  assert.equal(sheetWeek(''), null);
+
+  const values = [
+    HEADER,
+    ['rewind.io', 'Non OSS', '101-200', 'SMB', 'SMB', 'Rim Aoude', 'Senior Manager Demand Generation', 'No', '24-November', 'Ahmed', 'SDR', '1', 'Yes', '30,000', 'ws 23 Nov 2026', '01/11/2026'],
+    ['invicti.com', 'Non OSS', '201-500', 'Commercial', 'Commercial', '?', '?', '?', '?', 'Pranesh', 'SDR-Others', '1', 'Yes', '30,000', 'ws 30 Nov 2026', '01/11/2026'],
+  ];
+  const records = sheetRecords(values);
+  const weeks = sheetWeeksById(records);
+  const rows = sheetMeetingRows(records, team, { sourceFile: 'tab', importedAt: new Date('2026-11-30') });
+  assert.deepEqual(rows.map(r => weeks.get(r[0])), ['2026-11-23', '2026-11-30'], 'every written row finds its week by id, a row with no date too');
+});
+
+test('a meeting date with no year takes the year nearest its Month bucket', () => {
+  const at = (date, month) => meetingDate({ 'Meeting Date': date, Month: month }).toISOString().slice(0, 10);
+  assert.equal(at('13-January', '01/11/2026'), '2027-01-13', 'Octopus: logged in November for January');
+  assert.equal(at('20-Dec', '01/01/2026'), '2025-12-20', 'a late-December meeting in January\'s bucket');
+  assert.equal(at('5-Jan', '01/12/2026'), '2027-01-05');
+  assert.equal(at('10-November', '01/10/2026'), '2026-11-10');
+  assert.equal(at('26-October', '01/10/2026'), '2026-10-26');
 });
