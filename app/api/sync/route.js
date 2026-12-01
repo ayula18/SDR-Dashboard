@@ -1,5 +1,7 @@
+import { after } from 'next/server';
 import { handle } from '@/lib/api';
 import { qp } from '@/lib/db';
+import { logActivity } from '@/lib/hub-usage';
 import { badRequest } from '@/lib/metrics/format';
 import { DEFAULT_SEQUENCE, JOBS, runJobs } from '@/lib/sync/jobs';
 
@@ -19,7 +21,7 @@ export async function GET() {
 /**
  * Admins: sync now. Body: { jobs?: string[], mode?: 'incremental' | 'full' }.
  * Runs within this request's time limit; long jobs save a cursor and continue
- * on the next call.
+ * on the next call. Logged to GTM Hub as a person's action; the cron route is not.
  */
 export async function POST(request) {
   return handle(async user => {
@@ -28,11 +30,15 @@ export async function POST(request) {
     const unknown = jobs.filter(j => !JOBS[j]);
     if (unknown.length) throw badRequest(`Unknown job(s): ${unknown.join(', ')}`);
 
+    const mode = body.mode === 'full' ? 'full' : 'incremental';
     const results = await runJobs(jobs, {
-      mode: body.mode === 'full' ? 'full' : 'incremental',
+      mode,
       triggeredBy: user.email,
       budgetMs: 270_000,
     });
+    after(() => logActivity(user.email, 'run_sync', {
+      detail: { mode, jobs: jobs.length, failed: results.filter(r => r.status === 'failed').length },
+    }));
     return { results };
   }, { admin: true });
 }

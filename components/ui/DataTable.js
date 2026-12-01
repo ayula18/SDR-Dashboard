@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, Search } from 'lucide-react';
 import { downloadCsv } from '@/lib/client/format';
+import { trackUsage } from '@/components/UsageBeacon';
 
 const cellValue = (column, row) => (column.csv ? column.csv(row) : row[column.key]);
 const INTERACTIVE = 'a, button, input, select, textarea, label';
@@ -18,6 +19,8 @@ const INTERACTIVE = 'a, button, input, select, textarea, label';
  * clicks on links and buttons inside a row still do their own thing. `activeKey`
  * marks the row whose details are open. `footerRow` is a total: it stays under the
  * rows whichever way they sort, and goes last in the export.
+ * Each export is logged to GTM Hub as `export_csv`, named by `exportKind` when given:
+ * set it where `exportName` carries a person's or a campaign's name.
  */
 export default function DataTable({
   columns,
@@ -28,6 +31,7 @@ export default function DataTable({
   searchPlaceholder = 'Search',
   pageSize = 25,
   exportName,
+  exportKind,
   empty = 'Nothing in this range.',
   toolbar,
   dense = false,
@@ -71,15 +75,18 @@ export default function DataTable({
     setSort(s => (s?.key === key ? { key, dir: s.dir === 'desc' ? 'asc' : 'desc' } : { key, dir: 'desc' }));
   };
 
-  const exportCsv = () => downloadCsv(
-    exportName,
-    columns.filter(c => c.csv !== false).map(c => ({
-      label: typeof c.label === 'string' ? c.label : c.key,
-      key: c.key,
-      csv: typeof c.csv === 'function' ? c.csv : undefined,
-    })),
-    footerRow ? [...sorted, footerRow] : sorted
-  );
+  const exportCsv = () => {
+    downloadCsv(
+      exportName,
+      columns.filter(c => c.csv !== false).map(c => ({
+        label: typeof c.label === 'string' ? c.label : c.key,
+        key: c.key,
+        csv: typeof c.csv === 'function' ? c.csv : undefined,
+      })),
+      footerRow ? [...sorted, footerRow] : sorted
+    );
+    trackUsage('export_csv', { quantity: sorted.length, unit: 'rows', detail: { table: exportKind || exportName } });
+  };
 
   const rowProps = (row, key) => {
     if (!onRowClick) return {};

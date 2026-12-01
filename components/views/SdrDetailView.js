@@ -76,7 +76,7 @@ export default function SdrDetailView({ name }) {
           </Card>
 
           <Card className="flush" title="Positive responses" subtitle={DEFS.positiveListSdr}>
-            <PositiveResponses rows={data.positives} withSdr={false} exportName={`${name}-positive-responses`} onOpen={openConversation} />
+            <PositiveResponses rows={data.positives} withSdr={false} exportName={`${name}-positive-responses`} exportKind="sdr-positive-responses" onOpen={openConversation} />
           </Card>
 
           <Card className="flush" title="Campaigns" subtitle="Campaigns with activity in this range.">
@@ -87,6 +87,7 @@ export default function SdrDetailView({ name }) {
               searchable
               searchPlaceholder="Search campaigns"
               exportName={`${name}-campaigns`}
+              exportKind="sdr-campaigns"
               initialSort={{ key: 'sent', dir: 'desc' }}
             />
           </Card>
@@ -99,6 +100,7 @@ export default function SdrDetailView({ name }) {
               onRowClick={openConversation}
               rowLabel={r => `Open the conversation with ${r.company || r.domain}`}
               exportName={`${name}-meetings`}
+              exportKind="sdr-meetings"
               empty="No meetings credited in this range."
             />
           </Card>

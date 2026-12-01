@@ -187,7 +187,7 @@ function LinkedinCampaign({ data }) {
         title="Companies in this campaign"
         subtitle="Read from each person's LinkedIn profile. Also emailed shows whether email outreach worked the same company in any campaign."
       >
-        <DataTable columns={companyCols} rows={data.companies} rowKey={r => r.key} searchable searchPlaceholder="Search companies" exportName={`${data.campaign.name}-companies`} />
+        <DataTable columns={companyCols} rows={data.companies} rowKey={r => r.key} searchable searchPlaceholder="Search companies" exportName={`${data.campaign.name}-companies`} exportKind="campaign-companies" />
       </Card>
 
       <div className="grid-2">
@@ -319,6 +319,7 @@ export default function CampaignDetailView({ id }) {
               searchable
               searchPlaceholder="Search accounts"
               exportName={`${campaign.name}-accounts`}
+              exportKind="campaign-accounts"
             />
           </Card>
 
@@ -330,6 +331,7 @@ export default function CampaignDetailView({ id }) {
               onRowClick={openConversation}
               rowLabel={r => `Open the conversation with ${r.company || r.domain}`}
               exportName={`${campaign.name}-meetings`}
+              exportKind="campaign-meetings"
               empty="No meetings traced back to this campaign."
             />
           </Card>

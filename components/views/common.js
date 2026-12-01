@@ -486,7 +486,7 @@ export const POSITIVE_SOURCE = { sheet: 'Sheet', booked: 'Booked meeting', label
  * our conversations, and where we hold no reply the SDR's own note stands in. A
  * booking nobody logged shows the reply that led to it, or the meeting.
  */
-export function PositiveResponses({ rows = [], onOpen, exportName = 'positive-responses', withSdr = true }) {
+export function PositiveResponses({ rows = [], onOpen, exportName = 'positive-responses', exportKind, withSdr = true }) {
   const columns = [
     { key: 'at', label: 'Date', sort: r => r.at, csv: r => String(r.at).slice(0, 10), render: r => <span className="nowrap">{fmtDate(r.at, { year: true })}</span> },
     { key: 'name', label: 'Person', sort: r => r.name, csv: r => r.name, render: r => <span className="cell-stack start">{r.name || '-'}{r.company && <span className="cell-sub">{r.company}</span>}</span> },
@@ -513,6 +513,7 @@ export function PositiveResponses({ rows = [], onOpen, exportName = 'positive-re
       searchable
       searchPlaceholder="Search people and companies"
       exportName={exportName}
+      exportKind={exportKind}
       initialSort={{ key: 'at', dir: 'desc' }}
       empty="No positive responses in this range."
       onRowClick={onOpen ? r => r.companyKey && onOpen(r) : undefined}
